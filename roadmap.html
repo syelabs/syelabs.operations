@@ -674,6 +674,45 @@
             ]
         };
 
+        // Outreach contacts: people who have offered to support SyeLabs.
+        // Used only until the shared plan has a contacts list of its own.
+        const INITIAL_CONTACTS = [
+            {
+                id: 'contact-1',
+                name: '',
+                linkedin: 'https://www.linkedin.com/in/rajanieshkaushikk/',
+                email: '',
+                organization: '',
+                role: '',
+                location: 'New Jersey',
+                source: 'DevOps Day DC',
+                helpWith: ['Training'],
+                notes: 'Talks about agents; developed curriculum for Microsoft. Interested in supporting SyeLabs.',
+                owner: '',
+                lastContacted: ''
+            },
+            {
+                id: 'contact-2',
+                name: '',
+                linkedin: 'https://www.linkedin.com/in/1angdon/',
+                email: '',
+                organization: 'Mass Open AI',
+                role: 'Professor',
+                location: 'Boston',
+                source: 'DevOps Day DC',
+                helpWith: ['Workshops', 'Lectures', 'Projects'],
+                notes: 'Happy to help with SyeLabs workshops, lectures, and projects.',
+                owner: '',
+                lastContacted: ''
+            }
+        ];
+        // Display name, falling back to the LinkedIn handle when no name is set.
+        const contactName = (c) => {
+            if (c.name && c.name.trim()) return c.name.trim();
+            const m = (c.linkedin || '').match(/linkedin\.com\/in\/([^/?#]+)/i);
+            return m ? m[1] : 'Unnamed contact';
+        };
+
         // Process tags. Categories are created by the team, not hard-coded;
         // processes saved before tags existed carried a single `category`.
         const processTags = (p) => Array.isArray(p.tags) ? p.tags : (p.category ? [p.category] : []);
@@ -684,6 +723,24 @@
         };
 
         // Only http(s) links are rendered as clickable - blocks javascript: URLs.
+        // "14:30" -> "2:30 PM". Empty input stays empty.
+        const formatTime = (t) => {
+            if (!t) return '';
+            const [h, m] = t.split(':').map(Number);
+            if (Number.isNaN(h)) return t;
+            return `${((h + 11) % 12) + 1}:${String(m || 0).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+        };
+        const calEventEnd = (ce) => (ce.endDate && ce.endDate >= ce.startDate ? ce.endDate : ce.startDate);
+        const formatCalRange = (ce) => {
+            const end = calEventEnd(ce);
+            return end !== ce.startDate ? `${formatDate(ce.startDate)} – ${formatDate(end)}` : formatDate(ce.startDate);
+        };
+        const formatCalTime = (ce) => ce.startTime
+            ? `${formatTime(ce.startTime)}${ce.endTime ? ' – ' + formatTime(ce.endTime) : ''}`
+            : 'All day';
+        // True if the event touches any day of the given 'YYYY-MM' month.
+        const calEventInMonth = (ce, ym) => !!ce.startDate && ce.startDate.substring(0, 7) <= ym && calEventEnd(ce).substring(0, 7) >= ym;
+
         const safeHref = (url) => /^https?:\/\//i.test((url || '').trim()) ? url.trim() : null;
 
         function SyeLabsApp() {
@@ -694,7 +751,7 @@
             const [startDate, setStartDate] = useState(() => toLocalISODate());
             
             // Core Navigation Tabs
-            const [mainTab, setMainTab] = useState('plan'); // 'plan', 'grants', 'governance', 'processes', 'curriculum'
+            const [mainTab, setMainTab] = useState('plan'); // 'plan', 'grants', 'governance', 'processes', 'contacts', 'curriculum'
             const [curriculumTrack, setCurriculumTrack] = useState('homelabs'); // 'homelabs', 'conferences', 'mentorship'
 
             // Data States
@@ -712,6 +769,11 @@
             // Processes: SOPs, onboarding guides, blog workflows, templates.
             const [processes, setProcesses] = useState([]);
             const [processCategory, setProcessCategory] = useState('All');
+            // Outreach contacts.
+            const [contacts, setContacts] = useState(INITIAL_CONTACTS);
+            const [contactSearch, setContactSearch] = useState('');
+            const [isContactModalOpen, setIsContactModalOpen] = useState(false);
+            const [editingContact, setEditingContact] = useState(null);
             // Team-defined categories that processes can be tagged with.
             const [processCategories, setProcessCategories] = useState([]);
             const [processSearch, setProcessSearch] = useState('');
@@ -721,6 +783,8 @@
             const [currentMonth, setCurrentMonth] = useState(new Date());
             const [timelineBaseDate, setTimelineBaseDate] = useState(() => localDateFromISO(PLAN_LAUNCH_DATE));
             const [activeView, setActiveView] = useState('timeline'); // 'timeline', 'calendar', 'list'
+            // Month Columns and List View show one kind at a time; the Month Grid shows both.
+            const [itemKind, setItemKind] = useState('tasks'); // 'tasks', 'events'
             
             // Modal states
             const [isModalOpen, setIsModalOpen] = useState(false);
@@ -797,6 +861,7 @@
                 if (data.calendarEvents) setCalendarEvents(data.calendarEvents);
                 if (data.processes) setProcesses(data.processes);
                 if (data.processCategories) setProcessCategories(data.processCategories);
+                if (data.contacts) setContacts(data.contacts);
             };
 
             const loadLocalCache = () => {
@@ -1072,6 +1137,7 @@
                                 calendarEvents,
                                 processes,
                                 processCategories,
+                                contacts,
                                 updatedAt: new Date().toISOString()
                             }).catch(err => {
                                 console.warn("Firestore initial write notice:", err.message);
@@ -1103,7 +1169,7 @@
                 }
             };
 
-            const buildPlanPayload = (updatedEvents, updatedGrants, updatedBudget, updatedCurriculum, newTitle, newStartDate, newBudgetCap, newOwners, updatedGovernance, updatedCalEvents, updatedProcesses, updatedProcessCategories) => ({
+            const buildPlanPayload = (updatedEvents, updatedGrants, updatedBudget, updatedCurriculum, newTitle, newStartDate, newBudgetCap, newOwners, updatedGovernance, updatedCalEvents, updatedProcesses, updatedProcessCategories, updatedContacts) => ({
                 planTitle: newTitle !== undefined ? newTitle : planTitle,
                 startDate: newStartDate !== undefined ? newStartDate : startDate,
                 events: updatedEvents !== undefined ? updatedEvents : events,
@@ -1116,6 +1182,7 @@
                 calendarEvents: updatedCalEvents !== undefined ? updatedCalEvents : calendarEvents,
                 processes: updatedProcesses !== undefined ? updatedProcesses : processes,
                 processCategories: updatedProcessCategories !== undefined ? updatedProcessCategories : processCategories,
+                contacts: updatedContacts !== undefined ? updatedContacts : contacts,
                 updatedAt: new Date().toISOString()
             });
 
@@ -1512,6 +1579,38 @@
                 setProcessCategories(updatedCats);
                 savePlanToCloud(events, grants, budgetItems, curriculumItems, planTitle, startDate, totalBudgetCap, teamOwners, governance, calendarEvents, processes, updatedCats);
             };
+
+            const saveContacts = (updated) => {
+                setContacts(updated);
+                savePlanToCloud(events, grants, budgetItems, curriculumItems, planTitle, startDate, totalBudgetCap, teamOwners, governance, calendarEvents, processes, processCategories, updated);
+            };
+
+            const handleSaveContact = (data) => {
+                if (editingContact && editingContact.id) {
+                    saveContacts(contacts.map(c => c.id === editingContact.id ? { ...c, ...data } : c));
+                    showToast('Contact updated!', 'success');
+                } else {
+                    saveContacts([...contacts, { ...data, id: 'contact-' + Date.now() }]);
+                    showToast('Contact added!', 'success');
+                }
+                setIsContactModalOpen(false);
+                setEditingContact(null);
+            };
+
+            const handleDeleteContact = (id) => {
+                saveContacts(contacts.filter(c => c.id !== id));
+                showToast('Contact removed', 'info');
+                setIsContactModalOpen(false);
+                setEditingContact(null);
+            };
+
+            const filteredContacts = useMemo(() => {
+                const q = contactSearch.toLowerCase();
+                return contacts
+                    .filter(c => !q || [
+                        contactName(c), c.organization, c.role, c.location, c.source, c.notes, c.owner, ...(c.helpWith || [])
+                    ].some(v => (v || '').toLowerCase().includes(q)));
+            }, [contacts, contactSearch]);
 
             const handleDeleteProcess = (id) => {
                 const updated = processes.filter(p => p.id !== id);
@@ -1938,6 +2037,15 @@
                             </button>
 
                             <button 
+                                onClick={() => setMainTab('contacts')}
+                                className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 whitespace-nowrap ${
+                                    mainTab === 'contacts' ? 'bg-[#3B1F10] text-[#F7F1E8] shadow' : 'text-[#5C2A14] hover:bg-[#E8D4BC]/60'
+                                }`}
+                            >
+                                <i className="fa-solid fa-address-book text-[#C1714F]"></i> Contacts
+                            </button>
+
+                            <button 
                                 onClick={() => setMainTab('curriculum')}
                                 className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 whitespace-nowrap ${
                                     mainTab === 'curriculum' ? 'bg-[#3B1F10] text-[#F7F1E8] shadow' : 'text-[#5C2A14] hover:bg-[#E8D4BC]/60'
@@ -2032,6 +2140,24 @@
                                         </select>
                                     </div>
 
+                                    {/* Tasks / Events toggle (the Month Grid always shows both) */}
+                                    {activeView !== 'calendar' && (
+                                        <div className="flex items-center bg-[#E8D4BC] p-1 rounded-xl border border-[#CFA07E]">
+                                            <button
+                                                onClick={() => setItemKind('tasks')}
+                                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${itemKind === 'tasks' ? 'bg-[#C1714F] text-white shadow' : 'text-[#5C2A14] hover:text-[#3B1F10]'}`}
+                                            >
+                                                <i className="fa-solid fa-list-check"></i> Tasks
+                                            </button>
+                                            <button
+                                                onClick={() => setItemKind('events')}
+                                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${itemKind === 'events' ? 'cal-event-bar text-white shadow' : 'text-[#5C2A14] hover:text-[#3B1F10]'}`}
+                                            >
+                                                <i className="fa-solid fa-calendar-day"></i> Events
+                                            </button>
+                                        </div>
+                                    )}
+
                                     {/* View Mode Buttons */}
                                     <div className="flex items-center bg-[#E8D4BC] p-1 rounded-xl border border-[#CFA07E]">
                                         <button 
@@ -2097,6 +2223,10 @@
                                         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                                             {displayedTimelineMonths.map((mObj, idx) => {
                                                 const monthEvents = filteredEvents.filter(e => e.date && e.date.startsWith(mObj.yearMonthStr));
+                                                const monthCalEvents = filteredCalEvents
+                                                    .filter(ce => calEventInMonth(ce, mObj.yearMonthStr))
+                                                    .sort((a, b) => a.startDate.localeCompare(b.startDate) || (a.startTime || '').localeCompare(b.startTime || ''));
+                                                const showingEvents = itemKind === 'events';
                                                 const columnColors = ['#C1714F', '#A85A38', '#B86A46'];
                                                 const themeColor = columnColors[idx % 3];
 
@@ -2109,24 +2239,61 @@
                                                             </h3>
                                                             <div className="flex items-center gap-2">
                                                                 <span className="bg-[#E8D4BC] text-[#3B1F10] text-xs font-bold px-2 py-0.5 rounded-full">
-                                                                    {monthEvents.length} items
+                                                                    {showingEvents ? monthCalEvents.length : monthEvents.length} {showingEvents ? 'events' : 'items'}
                                                                 </span>
-                                                                <button 
-                                                                    onClick={() => {
-                                                                        const targetDate = `${mObj.yearMonthStr}-15`;
-                                                                        setEditingEvent({ date: targetDate });
-                                                                        setIsModalOpen(true);
-                                                                    }}
-                                                                    className="bg-[#C1714F] hover:bg-[#A85A38] text-white text-2xs font-extrabold px-2.5 py-1 rounded-lg transition flex items-center gap-1 shadow-sm"
-                                                                    title={`Add new task to ${mObj.label}`}
-                                                                >
-                                                                    <i className="fa-solid fa-plus text-2xs"></i> Add Task
-                                                                </button>
+                                                                {showingEvents ? (
+                                                                    <button
+                                                                        onClick={() => openNewCalEvent(`${mObj.yearMonthStr}-15`)}
+                                                                        className="cal-event-bar text-white text-2xs font-extrabold px-2.5 py-1 rounded-lg transition flex items-center gap-1 shadow-sm"
+                                                                        title={`Add new event to ${mObj.label}`}
+                                                                    >
+                                                                        <i className="fa-solid fa-plus text-2xs"></i> Add Event
+                                                                    </button>
+                                                                ) : (
+                                                                    <button 
+                                                                        onClick={() => {
+                                                                            const targetDate = `${mObj.yearMonthStr}-15`;
+                                                                            setEditingEvent({ date: targetDate });
+                                                                            setIsModalOpen(true);
+                                                                        }}
+                                                                        className="bg-[#C1714F] hover:bg-[#A85A38] text-white text-2xs font-extrabold px-2.5 py-1 rounded-lg transition flex items-center gap-1 shadow-sm"
+                                                                        title={`Add new task to ${mObj.label}`}
+                                                                    >
+                                                                        <i className="fa-solid fa-plus text-2xs"></i> Add Task
+                                                                    </button>
+                                                                )}
                                                             </div>
                                                         </div>
 
                                                         <div className="space-y-4 flex-1 overflow-y-auto pr-1">
-                                                            {monthEvents.length === 0 ? (
+                                                            {showingEvents ? (
+                                                                monthCalEvents.length === 0 ? (
+                                                                    <div className="text-center py-12 text-xs text-[#5C2A14] font-medium italic border-2 border-dashed border-[#CFA07E]/60 rounded-2xl">
+                                                                        No events scheduled for {mObj.label}
+                                                                    </div>
+                                                                ) : monthCalEvents.map(ce => (
+                                                                    <div
+                                                                        key={ce.id}
+                                                                        onClick={() => {
+                                                                            setEditingCalEvent(ce);
+                                                                            setIsCalEventModalOpen(true);
+                                                                        }}
+                                                                        className="bg-white/95 border border-[#CFA07E] border-l-4 border-l-[#2F6F73] hover:border-[#2F6F73] rounded-xl p-4 shadow-sm hover:shadow-md transition cursor-pointer group"
+                                                                    >
+                                                                        <h4 className="font-extrabold text-sm text-[#3B1F10] group-hover:text-[#2F6F73] transition leading-snug">
+                                                                            {ce.title}
+                                                                        </h4>
+                                                                        <div className="mt-1.5 space-y-0.5 text-2xs font-bold text-[#2F6F73]">
+                                                                            <div><i className="fa-regular fa-calendar mr-1"></i>{formatCalRange(ce)}</div>
+                                                                            <div><i className="fa-regular fa-clock mr-1"></i>{formatCalTime(ce)}</div>
+                                                                            {ce.location && <div className="truncate"><i className="fa-solid fa-location-dot mr-1"></i>{ce.location}</div>}
+                                                                        </div>
+                                                                        {ce.description && (
+                                                                            <p className="text-xs text-[#5C2A14] mt-2 leading-relaxed font-medium">{ce.description}</p>
+                                                                        )}
+                                                                    </div>
+                                                                ))
+                                                            ) : monthEvents.length === 0 ? (
                                                                 <div className="text-center py-12 text-xs text-[#5C2A14] font-medium italic border-2 border-dashed border-[#CFA07E]/60 rounded-2xl">
                                                                     No milestones scheduled for {mObj.label}
                                                                 </div>
@@ -2382,7 +2549,59 @@
                                     </div>
                                 )}
 
-                                {activeView === 'list' && (
+                                {activeView === 'list' && itemKind === 'events' && (
+                                    <div className="glass-panel rounded-2xl p-6">
+                                        <div className="overflow-x-auto">
+                                            <table className="w-full text-left text-xs sm:text-sm text-[#3B1F10]">
+                                                <thead className="text-xs text-[#5C2A14] uppercase bg-[#E8D4BC]/60 border-b border-[#CFA07E]">
+                                                    <tr>
+                                                        <th className="p-3">Dates</th>
+                                                        <th className="p-3">Event & Notes</th>
+                                                        <th className="p-3">Time</th>
+                                                        <th className="p-3">Location</th>
+                                                        <th className="p-3 text-right">Actions</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-[#E0C9AA]">
+                                                    {(() => {
+                                                        const rows = filteredCalEvents
+                                                            .filter(ce => filterMonth === 'All' || calEventInMonth(ce, filterMonth))
+                                                            .sort((a, b) => (a.startDate || '').localeCompare(b.startDate || '') || (a.startTime || '').localeCompare(b.startTime || ''));
+                                                        if (rows.length === 0) {
+                                                            return (
+                                                                <tr><td colSpan="5" className="p-8 text-center text-xs text-[#5C2A14] italic">No events yet. Add one from the Month Grid or Month Columns.</td></tr>
+                                                            );
+                                                        }
+                                                        return rows.map(ce => (
+                                                            <tr key={ce.id} className="hover:bg-[#F2E8D9]/70 transition">
+                                                                <td className="p-3 font-extrabold text-[#2F6F73] whitespace-nowrap border-l-4 border-l-[#2F6F73]">{formatCalRange(ce)}</td>
+                                                                <td className="p-3 max-w-xs">
+                                                                    <div className="font-extrabold text-sm text-[#3B1F10]">{ce.title}</div>
+                                                                    <div className="text-xs text-[#5C2A14]">{ce.description}</div>
+                                                                </td>
+                                                                <td className="p-3 text-xs font-bold text-[#5C2A14] whitespace-nowrap">{formatCalTime(ce)}</td>
+                                                                <td className="p-3 text-xs text-[#5C2A14] font-medium max-w-xs">{ce.location || '—'}</td>
+                                                                <td className="p-3 text-right">
+                                                                    <button
+                                                                        onClick={() => {
+                                                                            setEditingCalEvent(ce);
+                                                                            setIsCalEventModalOpen(true);
+                                                                        }}
+                                                                        className="text-[#98573b] hover:text-[#3B1F10] p-1 transition"
+                                                                    >
+                                                                        <i className="fa-solid fa-pen"></i>
+                                                                    </button>
+                                                                </td>
+                                                            </tr>
+                                                        ));
+                                                    })()}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {activeView === 'list' && itemKind === 'tasks' && (
                                     <div className="glass-panel rounded-2xl p-6">
                                         <div className="overflow-x-auto">
                                             <table className="w-full text-left text-xs sm:text-sm text-[#3B1F10]">
@@ -2881,6 +3100,119 @@
                             </div>
                         )}
 
+                        {mainTab === 'contacts' && (
+                            <div className="space-y-6">
+                                <div className="glass-panel p-6 sm:p-8 rounded-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                                    <div>
+                                        <h2 className="text-2xl font-extrabold text-[#3B1F10] flex items-center gap-2">
+                                            <i className="fa-solid fa-address-book text-[#C1714F]"></i> Contacts & Outreach
+                                        </h2>
+                                        <p className="text-xs text-[#5C2A14] font-semibold mt-1">
+                                            Professionals who want to support SyeLabs: trainers, speakers, mentors, and partners
+                                        </p>
+                                    </div>
+                                    <button
+                                        onClick={() => {
+                                            setEditingContact({});
+                                            setIsContactModalOpen(true);
+                                        }}
+                                        className="bg-[#C1714F] hover:bg-[#A85A38] text-white text-xs font-bold px-4 py-2.5 rounded-xl transition flex items-center gap-2 shadow-md shrink-0"
+                                    >
+                                        <i className="fa-solid fa-user-plus"></i> Add Contact
+                                    </button>
+                                </div>
+
+                                <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                                    <div className="relative sm:w-72">
+                                        <i className="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-[#98573b] text-xs"></i>
+                                        <input
+                                            type="text"
+                                            value={contactSearch}
+                                            onChange={(e) => setContactSearch(e.target.value)}
+                                            placeholder="Search name, skill, location..."
+                                            className="w-full bg-white border border-[#CFA07E] rounded-xl pl-8 pr-3 py-2 text-xs text-[#3B1F10] focus:outline-none focus:border-[#C1714F]"
+                                        />
+                                    </div>
+                                    <span className="text-xs text-[#5C2A14] font-semibold">{filteredContacts.length} of {contacts.length} contacts</span>
+                                </div>
+
+                                {filteredContacts.length === 0 ? (
+                                    <div className="glass-panel rounded-2xl p-10 text-center">
+                                        <i className="fa-solid fa-address-book text-3xl text-[#CFA07E] mb-3"></i>
+                                        <p className="text-sm font-bold text-[#3B1F10]">{contacts.length === 0 ? 'No contacts yet' : 'Nothing matches'}</p>
+                                        <p className="text-xs text-[#5C2A14] mt-1">
+                                            {contacts.length === 0 ? 'Add the people you meet at events with "Add Contact".' : 'Try another search.'}
+                                        </p>
+                                    </div>
+                                ) : (
+                                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                                        {filteredContacts.map(c => {
+                                            const href = safeHref(c.linkedin);
+                                            const subtitle = [c.role, c.organization].filter(Boolean).join(' · ');
+                                            return (
+                                                <div
+                                                    key={c.id}
+                                                    onClick={() => {
+                                                        setEditingContact(c);
+                                                        setIsContactModalOpen(true);
+                                                    }}
+                                                    className="glass-panel p-5 rounded-2xl flex flex-col justify-between space-y-3 hover:border-[#C1714F] transition cursor-pointer"
+                                                >
+                                                    <div>
+                                                        <div className="flex items-start justify-between gap-2 mb-2">
+                                                            <div className="flex items-center gap-3 min-w-0">
+                                                                <div className="w-10 h-10 rounded-full bg-[#C1714F]/15 text-[#C1714F] flex items-center justify-center font-extrabold text-sm shrink-0">
+                                                                    {contactName(c).charAt(0).toUpperCase()}
+                                                                </div>
+                                                                <div className="min-w-0">
+                                                                    <h3 className="font-extrabold text-base text-[#3B1F10] leading-snug truncate">{contactName(c)}</h3>
+                                                                    {subtitle && <p className="text-xs text-[#5C2A14] font-semibold truncate">{subtitle}</p>}
+                                                                </div>
+                                                            </div>
+                                                        </div>
+
+                                                        <div className="flex flex-wrap gap-x-3 gap-y-1 text-2xs font-bold text-[#98573b] mb-2">
+                                                            {c.location && <span><i className="fa-solid fa-location-dot mr-1"></i>{c.location}</span>}
+                                                            {c.source && <span><i className="fa-solid fa-handshake mr-1"></i>Met at {c.source}</span>}
+                                                        </div>
+
+                                                        {(c.helpWith || []).length > 0 && (
+                                                            <div className="flex flex-wrap gap-1 mb-2">
+                                                                {c.helpWith.map(h => (
+                                                                    <span key={h} className="bg-[#E8D4BC] text-[#3B1F10] text-2xs font-extrabold px-2 py-0.5 rounded border border-[#CFA07E]">{h}</span>
+                                                                ))}
+                                                            </div>
+                                                        )}
+
+                                                        {c.notes && <p className="text-xs text-[#5C2A14] leading-relaxed line-clamp-3">{c.notes}</p>}
+                                                    </div>
+
+                                                    <div className="pt-3 border-t border-[#E0C9AA] flex items-center justify-between text-xs text-[#5C2A14] gap-2">
+                                                        <span className="truncate">
+                                                            {c.owner ? <>Point of contact: <strong>{c.owner}</strong></> : 'No point of contact'}
+                                                            {c.lastContacted && <> · {formatDate(c.lastContacted)}</>}
+                                                        </span>
+                                                        {href && (
+                                                            <a
+                                                                href={href}
+                                                                target="_blank"
+                                                                rel="noopener noreferrer"
+                                                                onClick={(e) => e.stopPropagation()}
+                                                                className="text-[#0A66C2] hover:text-[#084d92] font-bold whitespace-nowrap"
+                                                                title="Open LinkedIn profile"
+                                                            >
+                                                                <i className="fa-brands fa-linkedin text-base"></i>
+                                                            </a>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
                         {mainTab === 'curriculum' && (
                             <div className="space-y-6">
                                 {/* Curriculum Header & Track Selector */}
@@ -3040,6 +3372,20 @@
                             onClose={() => {
                                 setIsModalOpen(false);
                                 setEditingEvent(null);
+                            }}
+                        />
+                    )}
+
+                    {/* Contact Modal */}
+                    {isContactModalOpen && (
+                        <ContactModal
+                            contact={editingContact}
+                            teamOwners={teamOwners}
+                            onSave={handleSaveContact}
+                            onDelete={handleDeleteContact}
+                            onClose={() => {
+                                setIsContactModalOpen(false);
+                                setEditingContact(null);
                             }}
                         />
                     )}
@@ -3698,6 +4044,149 @@
                                         className="bg-[#C1714F] hover:bg-[#A85A38] text-white text-xs font-bold px-5 py-2 rounded-xl transition shadow-md"
                                     >
                                         Save Milestone
+                                    </button>
+                                </div>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            );
+        }
+
+        function ContactModal({ contact, teamOwners, onSave, onDelete, onClose }) {
+            useEscapeToClose(onClose);
+            const isNew = !contact?.id;
+            const [name, setName] = useState(contact?.name || '');
+            const [linkedin, setLinkedin] = useState(contact?.linkedin || '');
+            const [email, setEmail] = useState(contact?.email || '');
+            const [organization, setOrganization] = useState(contact?.organization || '');
+            const [role, setRole] = useState(contact?.role || '');
+            const [location, setLocation] = useState(contact?.location || '');
+            const [source, setSource] = useState(contact?.source || '');
+            const [helpText, setHelpText] = useState((contact?.helpWith || []).join(', '));
+            const [owner, setOwner] = useState(contact?.owner || '');
+            const [lastContacted, setLastContacted] = useState(contact?.lastContacted || '');
+            const [notes, setNotes] = useState(contact?.notes || '');
+
+            const handleSubmit = (e) => {
+                e.preventDefault();
+                if (!name.trim() && !linkedin.trim()) return;
+                // All strings / string arrays - Firestore rejects undefined.
+                onSave({
+                    name: name.trim(),
+                    linkedin: linkedin.trim(),
+                    email: email.trim(),
+                    organization,
+                    role,
+                    location,
+                    source,
+                    helpWith: helpText.split(',').map(h => h.trim()).filter(Boolean),
+                    owner,
+                    lastContacted,
+                    notes
+                });
+            };
+
+            const inputCls = "w-full bg-white border border-[#CFA07E] rounded-xl px-3 py-2 text-xs text-[#3B1F10] focus:outline-none focus:border-[#C1714F]";
+            const label = (t) => <label className="block text-xs font-bold text-[#5C2A14] mb-1">{t}</label>;
+
+            return (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#3B1F10]/50 backdrop-blur-sm">
+                    <div className="bg-[#F7F1E8] border border-[#C1714F]/40 w-full max-w-2xl rounded-2xl p-6 shadow-2xl relative max-h-[90vh] overflow-y-auto text-[#3B1F10]">
+                        <button onClick={onClose} className="absolute top-4 right-4 text-[#5C2A14] hover:text-[#3B1F10]">
+                            <i className="fa-solid fa-xmark text-lg"></i>
+                        </button>
+
+                        <h3 className="font-extrabold text-lg text-[#3B1F10] mb-4 flex items-center gap-2">
+                            <i className="fa-solid fa-address-card text-[#C1714F]"></i>
+                            {isNew ? 'Add Contact' : 'Edit Contact'}
+                        </h3>
+
+                        <form onSubmit={handleSubmit} className="space-y-4">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div>
+                                    {label('Name')}
+                                    <input type="text" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Full name" className={inputCls + " text-sm"} />
+                                </div>
+                                <div>
+                                    {label('LinkedIn URL')}
+                                    <input type="url" value={linkedin} onChange={(e) => setLinkedin(e.target.value)} placeholder="https://www.linkedin.com/in/..." className={inputCls} />
+                                </div>
+                            </div>
+                            {!name.trim() && !linkedin.trim() && (
+                                <p className="text-2xs text-[#98573b] -mt-2">Add a name or a LinkedIn URL.</p>
+                            )}
+
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                                <div>
+                                    {label('Role / Title')}
+                                    <input type="text" value={role} onChange={(e) => setRole(e.target.value)} placeholder="e.g. Professor" className={inputCls} />
+                                </div>
+                                <div>
+                                    {label('Organization')}
+                                    <input type="text" value={organization} onChange={(e) => setOrganization(e.target.value)} placeholder="e.g. Mass Open AI" className={inputCls} />
+                                </div>
+                                <div>
+                                    {label('Location')}
+                                    <input type="text" value={location} onChange={(e) => setLocation(e.target.value)} placeholder="e.g. Boston" className={inputCls} />
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div>
+                                    {label('Where we met')}
+                                    <input type="text" value={source} onChange={(e) => setSource(e.target.value)} placeholder="e.g. DevOps Day DC" className={inputCls} />
+                                </div>
+                                <div>
+                                    {label('Email')}
+                                    <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Optional" className={inputCls} />
+                                </div>
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-bold text-[#5C2A14] mb-1">
+                                    Can help with <span className="text-2xs text-[#98573b] font-semibold">· separate with commas</span>
+                                </label>
+                                <input type="text" value={helpText} onChange={(e) => setHelpText(e.target.value)} placeholder="Training, Workshops, Mentorship" className={inputCls} />
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div>
+                                    {label('Point of contact')}
+                                    <input type="text" list="contact-owner-list" value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="Who on the team" className={inputCls} />
+                                    <datalist id="contact-owner-list">
+                                        {teamOwners.map(o => <option key={o} value={o} />)}
+                                    </datalist>
+                                </div>
+                                <div>
+                                    {label('Last contacted')}
+                                    <input type="date" value={lastContacted} onChange={(e) => setLastContacted(e.target.value)} className={inputCls + " cursor-pointer"} />
+                                </div>
+                            </div>
+
+                            <div>
+                                {label('Notes')}
+                                <textarea rows="4" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="What they talked about, what they offered, next steps..." className={inputCls}></textarea>
+                            </div>
+
+                            <div className="flex items-center justify-between pt-4 border-t border-[#E0C9AA]">
+                                {!isNew ? (
+                                    <ConfirmDeleteButton onConfirm={() => onDelete(contact.id)} />
+                                ) : (
+                                    <div></div>
+                                )}
+                                <div className="flex items-center space-x-2">
+                                    {safeHref(linkedin) && (
+                                        <a href={safeHref(linkedin)} target="_blank" rel="noopener noreferrer"
+                                            className="text-[#0A66C2] hover:text-[#084d92] text-xs font-bold px-3 py-2 flex items-center gap-1">
+                                            <i className="fa-brands fa-linkedin text-base"></i> Profile
+                                        </a>
+                                    )}
+                                    <button type="button" onClick={onClose} className="bg-[#E8D4BC] hover:bg-[#E0C9AA] text-[#3B1F10] text-xs font-bold px-4 py-2 rounded-xl transition border border-[#CFA07E]">
+                                        Cancel
+                                    </button>
+                                    <button type="submit" className="bg-[#C1714F] hover:bg-[#A85A38] text-white text-xs font-bold px-5 py-2 rounded-xl transition shadow-md">
+                                        Save Contact
                                     </button>
                                 </div>
                             </div>
